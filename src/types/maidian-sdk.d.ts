@@ -29,7 +29,7 @@ declare global {
     app_version?: string;
     /** config 后自动报 page_view，默认 false */
     auto_pv?: boolean;
-    /** 自动报 session_start / session_end，默认 true */
+    /** 自动报 session_start / session_end，默认 false（session_id 不受影响：每条事件都带） */
     auto_session?: boolean;
     /** extra_data 带 user_agent，默认 false */
     send_user_agent?: boolean;
@@ -65,6 +65,7 @@ declare global {
     (cmd: "config", appId: string, options?: MaidianConfigOptions): void;
     /** user_id 设 null 表示退出登录；其它属性会合进每条事件的 extra_data */
     (cmd: "set", props: { user_id?: string | number | null; [k: string]: unknown }): void;
+    /** eventName 为 page_leave 时不入队，只补一条当前页的停留快照（SDK 自动在路由切换 / 切后台 / 关页时报） */
     (cmd: "event", eventName: string, params?: Record<string, unknown>, opts?: MaidianEventOptions): void;
     (cmd: "batch", events: MaidianBatchItem[]): void;
     (cmd: "flush"): void;

@@ -1,14 +1,18 @@
 /**
- * Maidian SDK v1.0.0 —— 自家埋点客户端 SDK（类 gtag.js 用法）
+ * Maidian SDK v1.1.0 —— 自家埋点客户端 SDK（类 gtag.js 用法）
  *
  * 在示例 SDK（maidian_demo/maidian-sdk.js）的壳上，换成了生产可用的发送内核：
  *   - 队列存 localStorage：刷新 / 关页 / 发失败都不丢，下次打开接着发
  *   - 近实时小批量：事件触发后等 5 秒合并（期间的一起发），攒够 20 条立即发；低优先级事件只捎带不触发定时器
  *   - 失败按 2s → 4s → … → 60s 退避重试；4xx（除 429）是数据本身被拒，丢弃不重发
  *   - 关页 / 切后台用 sendBeacon（text/plain，跨域不用预检），不行再 fetch keepalive
- *   - 会话：sessionStorage 存 session_id，30 分钟无动作开新会话，自动报 session_start / session_end
+ *   - 会话：sessionStorage 存 session_id，30 分钟无动作开新会话；每条事件的 extra_data 都带 session_id（接口文档 3.2），
+ *     不报 session_start / session_end（auto_session=true 才报，默认关）
+ *   - 页面停留（接口文档 4.9）：page_view 带 page_view_id / page_path / page_index；SDK 自动在路由切换（route_change）、
+ *     切后台（page_hide）、关页（pagehide / beforeunload）时报 page_leave，stay_duration 只算页面可见的秒数，
+ *     同一 page_view_id 可多条（服务端取最大值）
  *   - 环境字段 page_url / page_title / referrer / language / screen_width / screen_height / user_agent 只放进 page_view（接口文档 4.3），
- *     其它事件只带自己的参数（config 的 env_events 可改哪些事件带）；session_id 只在 session_start / session_end 里带，不带 event_id
+ *     其它事件只带自己的参数（config 的 env_events 可改哪些事件带）；不带 event_id
  *     （不带 platform / device / os / browser / sdk_version / app_version：app_id 已区分站点和端，设备信息后端从 user_agent 解析）
  *   - 全链路 try/catch，上报域名不通、无痕模式禁 storage 都不影响业务页
  *
@@ -26,6 +30,7 @@
  *   maidian('set', { user_id: 10086 });                 // 登录后设置（上报成数字 10086，数字串也会转成数字）；退出登录 maidian('set', { user_id: null })，之后上报 0
  *   maidian('event', 'page_view', { page_name: 'home' }); // 报事件
  *   maidian('event', 'video_play_progress', {...}, { lowPriority: true }); // 高频事件，只捎带发
+ *   maidian('event', 'page_leave');                     // 一般不用手动调：SDK 自动报；调了就补一条当前页的停留快照
  *   maidian('flush');                                   // 立即发
  *   maidian('get_distinct_id') / maidian('get_session_id')
  *
@@ -40,7 +45,7 @@
  *   platform        端（默认 'web'）；目前不放进 extra_data（app_id 已区分站点和端）
  *   app_version     应用版本；目前不放进 extra_data
  *   auto_pv         config 后自动报一条 page_view（默认 false，SPA 由路由自己报）
- *   auto_session    自动报 session_start / session_end（默认 true）
+ *   auto_session    自动报 session_start / session_end（默认 false；session_id 不受这个影响，一直带）
  *   send_user_agent extra_data 里带 user_agent（默认 true，和示例 SDK 一致）
  *   enabled         总开关（默认 true；false 时不入队、不存、不发）
  *   debug           控制台打日志（默认 false）
@@ -56,7 +61,7 @@
 })(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
-  var SDK_VERSION = '1.0.0';
+  var SDK_VERSION = '1.1.0';
 
   var DEFAULT_CONFIG = {
     server_url: 'https://track.blfans.ai',
@@ -71,7 +76,7 @@
     platform: 'web',
     app_version: '',
     auto_pv: false,
-    auto_session: true,
+    auto_session: false,
     send_user_agent: true,
     env_events: ['page_view'], // 哪些事件的 extra_data 带环境字段（page_url / page_title / referrer / 屏幕 / 语言 / UA）
     enabled: true,
@@ -176,8 +181,9 @@
     this.flushing = false;
     this.failCount = 0;
     this.initialized = false;
-    this.pageViews = 0;         // 本会话 page_view 次数
+    this.pageViews = 0;         // 本会话 page_view 次数（= page_index）
     this.sessionEnded = false;  // 本会话 session_end 已报
+    this.currentPage = null;    // 正在计时的页面：{ page_view_id, page_path, page_url, page_title, page_index, active_ms, active_since }
     this.keys = {};
   }
 
@@ -201,7 +207,7 @@
       log(this.config, 'log', '初始化 app_id=' + this.app_id + ' distinct_id=' + this.distinct_id, this.config);
 
       if (!this.config.enabled) return;
-      if (this.config.auto_session) this._sessionId(); // 冷启动即报 session_start
+      this._sessionId(); // 冷启动就定下 session_id（auto_session 开着时顺带报 session_start）
       if (this.config.auto_pv) this.track('page_view', {});
       // 上次没发完的，稍后带上
       if (this.queue.length > 0) this._armTimer(this.config.flush_delay);
@@ -236,14 +242,29 @@
       if (!this.config.enabled) return;
       if (!eventName || typeof eventName !== 'string') return;
       if (!this.app_id) log(this.config, 'warn', "还没 config，事件会带 app_id=unknown_app：" + eventName);
+      // page_leave 由 SDK 自己结算；业务调了就补一条当前页的停留快照（不销毁计时）
+      if (eventName === 'page_leave') { this._settlePage('manual', false); return; }
       var lowPriority = !!(opts && opts.lowPriority);
       var ts = now();
-      var sid = this.config.auto_session ? this._sessionId() : '';
-      if (eventName === 'page_view') { this.pageViews++; session.set(this.keys.pv, String(this.pageViews)); }
-
-      // sid 只用来续会话（30 分钟无动作开新会话），不放进事件
-      void sid;
-      var extra = assign({}, this._envFor(eventName), this.common_props, (eventData && typeof eventData === 'object') ? eventData : {});
+      var sid = this._sessionId(); // 续会话（30 分钟无动作开新会话），并放进每条事件
+      var pageFields = {};
+      if (eventName === 'page_view') {
+        // 先结算上一页的停留（SPA 路由切换），再开新页计时
+        if (this.currentPage) this._settlePage('route_change', true);
+        this.pageViews++;
+        session.set(this.keys.pv, String(this.pageViews));
+        this.currentPage = {
+          page_view_id: 'pv_' + ts.toString(36) + '_' + uuid(),
+          page_path: this._pagePath(),
+          page_url: hasWindow && window.location ? window.location.href : '',
+          page_title: hasDocument ? (document.title || '') : '',
+          page_index: this.pageViews,
+          active_ms: 0,
+          active_since: this._isVisible() ? ts : null
+        };
+        pageFields = { page_view_id: this.currentPage.page_view_id, page_path: this.currentPage.page_path, page_index: this.pageViews };
+      }
+      var extra = assign({ session_id: sid }, this._envFor(eventName), pageFields, this.common_props, (eventData && typeof eventData === 'object') ? eventData : {});
 
       var payload = {
         app_id: this.app_id || 'unknown_app',
@@ -406,14 +427,16 @@
     var fresh = !sid;
     var expired = !!sid && last > 0 && t - last > this.config.session_timeout;
     if (fresh || expired) {
-      if (expired) this._sessionEnd(last);
+      if (expired && this.config.auto_session) this._sessionEnd(last);
+      // 会话超时 = 用户长时间没动作，旧页面的挂机时长不计入停留统计
+      if (expired) this.currentPage = null;
       sid = 's_' + uuid().slice(0, 12);
       session.set(this.keys.session, sid);
       session.set(this.keys.pv, '0');
       this.pageViews = 0;
       this.sessionEnded = false;
       session.set(this.keys.active, String(t));
-      this._emitRaw('session_start', { start_reason: fresh ? 'cold_start' : 'timeout_restart', session_id: sid });
+      if (this.config.auto_session) this._emitRaw('session_start', { start_reason: fresh ? 'cold_start' : 'timeout_restart', session_id: sid });
     } else {
       session.set(this.keys.active, String(t));
       if (this.pageViews === 0) this.pageViews = Number(session.get(this.keys.pv)) || 0;
@@ -435,15 +458,55 @@
     });
   };
 
-  /** 不经过 _sessionId（避免递归）的内部事件 */
+  /** 不经过 _sessionId（避免递归）的内部事件；session_id 从 sessionStorage 直接取 */
   Client.prototype._emitRaw = function (eventName, params) {
     if (!this.config.enabled) return;
     if (eventName === 'session_start') session.set(this.keys.session + 'start', String(now()));
-    var extra = assign({}, this._envFor(eventName), this.common_props, params);
+    var extra = assign({ session_id: session.get(this.keys.session) || '' }, this._envFor(eventName), this.common_props, params);
     this._enqueue({
       app_id: this.app_id || 'unknown_app', event: eventName, distinct_id: this.distinct_id || null,
       user_id: this.user_id, timestamp: now(), extra_data: extra
     }, false);
+  };
+
+  // ---------------------------------------------------------------- 页面停留（接口文档 4.9）
+
+  /** 页面路径：只取 pathname，不含协议 / 域名 / query / hash */
+  Client.prototype._pagePath = function () {
+    try { if (hasWindow && window.location) return window.location.pathname || '/'; } catch (e) {}
+    return '/';
+  };
+  Client.prototype._isVisible = function () {
+    try { if (hasDocument && document.visibilityState) return document.visibilityState === 'visible'; } catch (e) {}
+    return true;
+  };
+
+  /**
+   * 结算当前页的可见停留时长并报一条 page_leave
+   * @param {string}  reason  route_change（路由切换）/ page_hide（切后台）/ pagehide / beforeunload（关页 / 刷新）/ manual
+   * @param {boolean} destroy 路由切换为 true（这页结束）；切后台 / 关页为 false（回到前台接着累加同一个 page_view_id）
+   */
+  Client.prototype._settlePage = function (reason, destroy) {
+    var page = this.currentPage;
+    if (!page) return;
+    var t = now();
+    if (page.active_since) {
+      page.active_ms += Math.max(0, t - page.active_since);
+      page.active_since = null;
+    }
+    // 秒，保留 1 位小数；同一 page_view_id 多条时服务端取最大值
+    var stay = Math.round(page.active_ms / 100) / 10;
+    this._emitRaw('page_leave', {
+      page_view_id: page.page_view_id,
+      page_path: page.page_path,
+      page_url: page.page_url,
+      page_title: page.page_title,
+      page_index: page.page_index,
+      stay_duration: stay,
+      leave_reason: reason
+    });
+    log(this.config, 'log', '页面停留 ' + page.page_path + ' ' + stay + 's（' + reason + '）');
+    if (destroy) this.currentPage = null;
   };
 
   // ---------------------------------------------------------------- 环境
@@ -487,8 +550,9 @@
   Client.prototype._bindListeners = function () {
     var self = this;
     if (!hasWindow) return;
-    var onHide = function () {
+    var onHide = function (reason) {
       try {
+        self._settlePage(reason, false);
         if (self.config.auto_session) self._sessionEnd();
         self.flush(true);
       } catch (e) {}
@@ -496,8 +560,10 @@
     try {
       if (hasDocument) {
         document.addEventListener('visibilitychange', function () {
-          if (document.visibilityState === 'hidden') onHide();
-          else if (self.config.auto_session && self.sessionEnded) {
+          if (document.visibilityState === 'hidden') { onHide('page_hide'); return; }
+          // 回到前台：同一个 page_view_id 接着计时
+          if (self.currentPage && !self.currentPage.active_since) self.currentPage.active_since = now();
+          if (self.config.auto_session && self.sessionEnded) {
             // 回到前台：没超时 → 同一会话继续，报 resume；超时 → _sessionId 里会开新会话
             var last = Number(session.get(self.keys.active)) || 0;
             if (last && now() - last <= self.config.session_timeout) {
@@ -509,7 +575,8 @@
           }
         });
       }
-      window.addEventListener('pagehide', onHide, false);
+      window.addEventListener('pagehide', function () { onHide('pagehide'); }, false);
+      window.addEventListener('beforeunload', function () { onHide('beforeunload'); }, false);
     } catch (e) {}
   };
 
@@ -529,7 +596,7 @@
         case 'batch': instance.trackBatch(args[1]); break;
         case 'flush': instance.flush(false); break;
         case 'get_distinct_id': return instance.distinct_id;
-        case 'get_session_id': return instance.initialized && instance.config.auto_session ? instance._sessionId() : ''; // config 之前没有会话
+        case 'get_session_id': return instance.initialized ? instance._sessionId() : ''; // config 之前没有会话
         case 'get_queue_length': return instance.queue.length;
         default: log(instance.config, 'warn', '未知指令: ' + cmd);
       }

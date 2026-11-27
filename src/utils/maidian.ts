@@ -1,6 +1,7 @@
 // 自家埋点（业务层）。发送由 public/maidian-sdk.js 负责（index.html 里引入，挂在 window.maidian 上）：
-// 本地队列、批量合并、失败重试、event_id 去重、会话（session_start / session_end）、
-// 端 / 设备 / 系统 / 浏览器 / 页面等公共字段都在 SDK 里，这里只管「报什么事件、带什么参数」。
+// 本地队列、批量合并、失败重试、会话（每条事件带 session_id，30 分钟无动作换新）、
+// 页面停留（page_view 带 page_view_id / page_path / page_index，SDK 自动报 page_leave，接口文档 4.9）、
+// 页面环境字段都在 SDK 里，这里只管「报什么事件、带什么参数」。
 //
 // 事件名和 params 按《埋点字段定义.md》填；移动端独有的事件（plus_click / next_step_click）不在这里。
 // 用法：各页面调下面导出的 trackXxx()；新事件直接 track(event_name, params)。
@@ -52,7 +53,7 @@ function getDeviceId(): string {
   return m ? String(m("get_distinct_id") || "") : "";
 }
 
-/** 当前会话 id（SDK 管理：30 分钟无动作开新会话并自动报 session_start / session_end）；config 之前还没有会话 */
+/** 当前会话 id（SDK 管理：30 分钟无动作开新会话；每条事件的 extra_data 都带 session_id）；config 之前还没有会话 */
 function currentSessionId(): string {
   const m = sdk();
   return m && ready ? String(m("get_session_id") || "") : "";
@@ -110,7 +111,7 @@ export async function initTracking() {
     app_version: (import.meta as any).env?.VITE_APP_VERSION || "",
     enabled: TRACK_ENABLED,
     debug: isDebug && TRACK_ENABLED,
-    // 会话事件（session_start / session_end）不报了，只报 page_view / history_view
+    // 会话事件（session_start / session_end）不报：会话只体现在每条事件的 session_id 上（接口文档 3.2）
     auto_session: false,
   });
   ready = TRACK_ENABLED;
@@ -126,7 +127,7 @@ export async function initTracking() {
 }
 
 // ============================================================
-// 二、用户概况：first_open / page_view / user_identify（session_start / session_end 由 SDK 报）
+// 二、用户概况：first_open / page_view / user_identify（page_leave 由 SDK 自动报）
 // ============================================================
 
 /**
@@ -189,11 +190,11 @@ function utmFields(): Record<string, string> {
 }
 
 /**
- * page_view（接口文档 4.3）：每次路由切换都报（所有页面），页面分类放 page_type：
+ * page_view（接口文档 4.3）：每次路由切换都报（所有页面），页面分类放 page_type。
+ * session_id / page_view_id / page_path / page_index 由 SDK 注入；SDK 报新 page_view 时自动先把上一页的 page_leave 结算掉（4.9）。
  * home 首页 / generate 生成页（视频 / 图片）/ novel_generate 小说生成页（/novel/:id）/ user_home 个人主页 /
  * detail 作品详情 / collection_detail 合集详情 / search 搜索页 / publish 发布页；
  * 其它页面按路径取名（/user-payment-history → user_payment_history，/publish/success → publish_success），404 记 not_found。
- * SDK 会按 page_view 事件数算 session_end 的 page_views。
  */
 export function trackPageView(info: {
   path: string;
@@ -529,7 +530,8 @@ export function attachVideoPlayTracker(video: HTMLVideoElement, meta: () => Vide
   const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
   const startTimer = () => {
     stopTimer();
-    timer = setInterval(() => { if (!video.paused && !video.seeking && open) sendProgress(); }, progressIntervalMs(dur()));
+    // 暂停 / 拖动中 / 缓冲卡顿（readyState < HAVE_FUTURE_DATA，画面停着）都不报心跳
+    timer = setInterval(() => { if (!video.paused && !video.seeking && video.readyState >= 3 && open) sendProgress(); }, progressIntervalMs(dur()));
   };
 
   const sendProgress = () => {
