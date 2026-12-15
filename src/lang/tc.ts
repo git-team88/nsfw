@@ -2843,6 +2843,8 @@ c. 安全審慎原則：我們將審慎評估合作方使用數據的目的，�
     amount: "付款金額",
     network: "網路",
     recipient: "收款地址",
+    copy: "複製",
+    copied: "已複製",
     wallet: "付款錢包",
     orderNo: "訂單號",
     txHash: "交易號",

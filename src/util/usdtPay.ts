@@ -103,7 +103,8 @@ function unresolved(kind: UsdtKind, target: string): PayRecord | null {
 }
 
 // ---------------- 弹窗 ----------------
-export interface DialogRow { label: string; value: string; mono?: boolean }
+// copy：有值时这一行后面带「复制」按钮，复制的是完整内容（value 可以是缩短后的显示值）
+export interface DialogRow { label: string; value: string; mono?: boolean; copy?: string }
 export function usdtDialog(opts: { title: string; rows?: DialogRow[]; text?: string; note?: string; ok: string; cancel?: string }): Promise<boolean> {
   return new Promise((resolve) => {
     const el = document.createElement('div');
@@ -111,6 +112,8 @@ export function usdtDialog(opts: { title: string; rows?: DialogRow[]; text?: str
     const app = createApp({
       render: () => h(UsdtPayDialog, {
         ...opts,
+        copyLabel: t('copy'),
+        copiedLabel: t('copied'),
         onDone: (v: boolean) => { app.unmount(); el.remove(); resolve(v); },
       }),
     });
@@ -325,7 +328,8 @@ export async function payWithUsdt(opts: {
     rows: [
       { label: t('amount'), value: `${amount} USDT` },
       { label: t('network'), value: ACTIVE_CHAIN_NAME },
-      { label: t('recipient'), value: order.recipient, mono: true },
+      // 收款地址缩短显示（前 6 位…后 4 位，够和钱包弹窗对照），带复制按钮复制完整地址
+      { label: t('recipient'), value: short(order.recipient), copy: order.recipient, mono: true },
       { label: t('orderNo'), value: order.order_id, mono: true },
     ],
     note: changed ? t('priceChanged', { old: trimTrailingZeros(String(opts.shownAmount).replace(/,/g, '')), amount }) : t('confirmNote'),

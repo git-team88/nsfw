@@ -2565,6 +2565,8 @@ support{'@'}fansfans{'.'}aiまでメールを送信するかDiscordコミュニ�
     amount: "支払金額",
     network: "ネットワーク",
     recipient: "受取アドレス",
+    copy: "コピー",
+    copied: "コピーしました",
     wallet: "支払いウォレット",
     orderNo: "注文番号",
     txHash: "トランザクション ID",

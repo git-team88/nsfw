@@ -2324,6 +2324,8 @@ export default {
     amount: "จำนวนเงิน",
     network: "เครือข่าย",
     recipient: "ที่อยู่ผู้รับ",
+    copy: "คัดลอก",
+    copied: "คัดลอกแล้ว",
     wallet: "กระเป๋าที่ชำระ",
     orderNo: "หมายเลขคำสั่งซื้อ",
     txHash: "แฮชธุรกรรม",

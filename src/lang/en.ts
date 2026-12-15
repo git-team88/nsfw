@@ -2874,6 +2874,8 @@ If you have any questions, complaints, comments or suggestions regarding persona
     amount: "Amount",
     network: "Network",
     recipient: "Recipient address",
+    copy: "Copy",
+    copied: "Copied",
     wallet: "Paying wallet",
     orderNo: "Order ID",
     txHash: "Transaction hash",

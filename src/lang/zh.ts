@@ -2850,6 +2850,8 @@ c. 安全审慎原则：我们将审慎评估合作方使用数据的目的，�
     amount: "付款金额",
     network: "网络",
     recipient: "收款地址",
+    copy: "复制",
+    copied: "已复制",
     wallet: "付款钱包",
     orderNo: "订单号",
     txHash: "交易号",

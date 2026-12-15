@@ -2324,6 +2324,8 @@ export default {
     amount: "결제 금액",
     network: "네트워크",
     recipient: "수취 주소",
+    copy: "복사",
+    copied: "복사됨",
     wallet: "결제 지갑",
     orderNo: "주문 번호",
     txHash: "트랜잭션 해시",
