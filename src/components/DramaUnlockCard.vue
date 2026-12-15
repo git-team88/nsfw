@@ -66,17 +66,14 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { apiErrorMessage } from '@/util/utils';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import Web3 from 'web3';
-import BigNumber from 'bignumber.js';
 import WalletSelectModal from '@/components/WalletSelectModal.vue';
 import UploadMask from '@/components/UploadMask.vue';
 import api from '@/api/index';
 import { getGaClientId } from '@/utils/analytics';
 import { toast } from '@/util/toast';
-import erc20Abi from '@/util/abi/erc20Abi.json';
-import { USDT_CONTRACT_ADDRESS, SUBSCRIPTION_RECEIVER_ADDRESS } from '@/util/config';
 import { connectWalletConnect, getWalletConnectProvider } from '@/util/walletconnect';
 import { getWalletProvider, ensureChain, checkUsdtBalance } from '@/util/wallet';
+import { payWithUsdt } from '@/util/usdtPay';
 import { fiatPrefix, fiatSuffix, scaleFiatPrice, trimTrailingZeros } from '@/util/currency';
 import { isMemberOnlyPlanId } from '@/util/bookRechargePlan';
 
@@ -332,27 +329,30 @@ async function handleWalletSelect(wallet: { id: string; name: string }) {
       return;
     }
 
-    // 漫剧解锁按合集下单，不走博主订阅那条
-    const res = (await api.generateUBookOrder({
-      book_id: props.bookId,
-      wallet: account,
-      client_id: await getGaClientId(),
-    })) as any;
-
-    if (res.code == 0 || res.code == 200) {
-      const orderId = res.data?.order_id || '';
-      const txHash = await transferUSDT(walletProvider, account, amount);
-      if (txHash && orderId) {
-        await api.webThreeCallbackUBookPaid({ order_id: orderId, tx_hash: txHash }).catch(() => {});
-        emit('unlocked');
-        goResult('success', amount, orderId);
-      } else {
-        goResult('fail');
-      }
-    } else {
-      toast(apiMsg(res));
+    // 漫剧解锁按合集下单，不走博主订阅那条。
+    // 新流程：建单带付款钱包，按建单返回的金额 / 合约 / 收款地址转账，再用同一钱包签名报单（util/usdtPay.ts）
+    const clientId = await getGaClientId();
+    const result = await payWithUsdt({
+      kind: 'book',
+      target: String(props.bookId),
+      provider: walletProvider,
+      account,
+      shownAmount: amount,
+      createOrder: (wallet) => api.generateUBookOrder({ book_id: props.bookId, wallet, wallet_signature_version: '1', client_id: clientId }),
+      // 待核验的单子在本页稍后核验通过：让详情页重读权益
+      onLateSuccess: () => emit('unlocked'),
+    });
+    if (result.status === 'success') {
+      emit('unlocked');
+      goResult('success', result.amount, result.orderId);
+    } else if (result.status === 'failed') {
+      goResult('fail');
+    } else if (result.status === 'error') {
+      // 21018 合集没有 USDT 报价等：显示接口的本地化文案，不转账
+      toast(apiMsg(result.res));
       goResult('fail');
     }
+    // cancelled / pending（待核验、待签名）/ review（人工核对）：留在本页，提示已经弹过
   } catch {
     toast(t('fail'));
     goResult('fail');
@@ -381,37 +381,6 @@ function goResult(kind: 'success' | 'fail', usdtAmount?: string, orderId?: strin
     path: kind === 'success' ? '/drama-unlock-success' : '/drama-unlock-fail',
     query,
   });
-}
-
-async function transferUSDT(provider: any, fromAddress: string, amount: string): Promise<string | null> {
-  try {
-    const web3 = new Web3(provider);
-    const tokenContract = new web3.eth.Contract(erc20Abi as any, USDT_CONTRACT_ADDRESS);
-    const decimals: number = await tokenContract.methods.decimals().call();
-    const needAmount = new BigNumber(amount).times(new BigNumber(10).pow(decimals));
-
-    const receipt: any = await tokenContract.methods
-      .transfer(SUBSCRIPTION_RECEIVER_ADDRESS, needAmount.toFixed())
-      .send({ from: fromAddress });
-
-    const txHash = receipt?.transactionHash || receipt?.status?.transactionHash || null;
-    if (txHash) {
-      toast(t('success'));
-      return txHash;
-    }
-    toast(t('fail'));
-    return null;
-  } catch (error: any) {
-    const errMsg = error?.data?.message || error?.message || '';
-    if (errMsg.toLowerCase().includes('insufficient')) {
-      toast(t('subscribe.insufficientUsdtOrGas'));
-    } else if (errMsg) {
-      toast(errMsg);
-    } else {
-      toast(t('fail'));
-    }
-    return null;
-  }
 }
 
 function handleNoWallet() {

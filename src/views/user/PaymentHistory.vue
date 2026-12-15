@@ -419,8 +419,9 @@ async function fetchDramaMemberList() {
         endDate: dramaMemberDate(s.endTime),
         // 下期续费只要日期
         endDay: formatDramaMemberDate(s.endTime).replace(/-/g, '.'),
-        price: s.price || plan?.price || '',
-        currency: s.currency || plan?.currency || 'jpy',
+        // plan 是 Record<string, unknown>，取出来的 price / currency 类型未知，这里按字符串或数字用
+        price: (s.price || plan?.price || '') as string | number,
+        currency: String(s.currency || plan?.currency || 'jpy'),
         autoRenew: s.autoRenew,
         expired: String(s.raw?.status ?? '') === '2',
       };

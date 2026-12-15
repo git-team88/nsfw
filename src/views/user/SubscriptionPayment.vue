@@ -86,12 +86,9 @@ import { useI18n } from "vue-i18n";
 import { toast } from "@/util/toast";
 import api from "@/api/index";
 import { getGaClientId } from "@/utils/analytics";
-import Web3 from 'web3';
-import BigNumber from 'bignumber.js';
-import erc20Abi from "@/util/abi/erc20Abi.json";
-import { USDT_CONTRACT_ADDRESS, SUBSCRIPTION_RECEIVER_ADDRESS } from "@/util/config";
 import { connectWalletConnect, getWalletConnectProvider } from "@/util/walletconnect";
 import { getWalletProvider, ensureChain, checkUsdtBalance } from "@/util/wallet";
+import { payWithUsdt } from "@/util/usdtPay";
 import { fiatPrefix, fiatSuffix, pickCurrency, scaleFiatAmount, trimTrailingZeros } from '@/util/currency';
 
 const router = useRouter();
@@ -354,74 +351,36 @@ async function handleWalletSelect(wallet: { id: string; name: string }) {
       return;
     }
 
-    const params = {
-      blogger_id: userId,
-      address: account,
-      client_id: await getGaClientId(),
-    };
-
-    const res = await api.generateUBloggerSubOrder(params);
-    const data = res as any;
-    if (data.code == 0 || data.code == 200) {
-      const orderId = data.data?.order_id || '';
-      if (usdtAmount && parseFloat(usdtAmount) > 0) {
-        const txHash = await transferUSDT(walletProvider, account, usdtAmount);
-        if (txHash && orderId) {
-          await api.webThreeCallbackUPaid({ order_id: orderId, tx_hash: txHash }).catch(() => {});
-          // USDT 是前端自己跳成功页，金额、币种要自己拼上，成功页靠它们上报 purchase；
-          // 现金那条由后端往 Stripe 的 success_url 上拼
-          router.push({
-            path: '/subscription-success',
-            query: { amount: trimTrailingZeros(usdtAmount), currency: 'USDT', id: String(route.query.id || ''), order_id: orderId },
-          });
-          return;
-        } else {
-          router.push('/subscription-fail');
-          return;
-        }
-      }
-    } else {
-      toast(apiErrorMessage(data));
+    // 新流程：建单带付款钱包，按建单返回的金额 / 合约 / 收款地址转账，再用同一钱包签名报单（util/usdtPay.ts）
+    const clientId = await getGaClientId();
+    const result = await payWithUsdt({
+      kind: 'blogger',
+      target: String(userId),
+      provider: walletProvider,
+      account,
+      shownAmount: usdtAmount,
+      createOrder: (wallet) => api.generateUBloggerSubOrder({ blogger_id: userId, wallet, wallet_signature_version: '1', address: wallet, client_id: clientId }),
+    });
+    if (result.status === 'success') {
+      // USDT 是前端自己跳成功页，金额（取服务端应付金额）、币种要自己拼上，成功页靠它们上报 purchase；
+      // 现金那条由后端往 Stripe 的 success_url 上拼
+      router.push({
+        path: '/subscription-success',
+        query: { amount: result.amount, currency: 'USDT', id: String(route.query.id || ''), order_id: result.orderId },
+      });
+      return;
     }
+    if (result.status === 'failed') {
+      router.push('/subscription-fail');
+      return;
+    }
+    if (result.status === 'error') toast(apiErrorMessage(result.res));
+    // cancelled / pending（待核验、待签名）/ review（人工核对）：留在本页，提示已经弹过
   } catch (error) {
     toast(t("fail"));
     router.push('/subscription-fail');
   } finally {
     isLoading.value = false;
-  }
-}
-
-async function transferUSDT(provider: any, fromAddress: string, amount: string): Promise<string | null> {
-  try {
-    const web3 = new Web3(provider);
-    const tokenContract = new web3.eth.Contract(erc20Abi as any, USDT_CONTRACT_ADDRESS);
-
-    const decimals: number = await tokenContract.methods.decimals().call();
-    const needAmount = new BigNumber(amount).times(new BigNumber(10).pow(decimals));
-
-    const receipt: any = await tokenContract.methods
-      .transfer(SUBSCRIPTION_RECEIVER_ADDRESS, needAmount.toFixed())
-      .send({ from: fromAddress });
-
-    const txHash = receipt?.transactionHash || receipt?.status?.transactionHash || null;
-    if (txHash) {
-      toast(t('success'));
-      return txHash;
-    } else {
-      toast(t("fail"));
-      return null;
-    }
-  } catch (error: any) {
-    console.error('USDT transfer error:', error);
-    const errMsg = error?.data?.message || error?.message || '';
-    if (errMsg.toLowerCase().includes('insufficient')) {
-      toast(t('subscribe.insufficientUsdtOrGas'));
-    } else if (errMsg) {
-      toast(errMsg);
-    } else {
-      toast(t("fail"));
-    }
-    return null;
   }
 }
 
