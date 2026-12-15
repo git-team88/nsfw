@@ -13,6 +13,7 @@ function md5(str: string): string {
 function detectDevTools(): boolean {
   let detected = false;
 
+  // @prod-only-start 反调试检测：部署脚本按环境切换——prod 解开注释，test 注释掉（本地 / 测试环境要能开控制台调试）
   // const check = (): number => {
   //   const s = performance.now();
   //   (() => {}).constructor('debugger')();
@@ -26,6 +27,7 @@ function detectDevTools(): boolean {
   //   detected = true;
   //   log.apply(console, args);
   // };
+  // @prod-only-end
 
   return detected;
 }
