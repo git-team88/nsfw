@@ -116,7 +116,9 @@
                 </div>
               </div>
               <div class="content-info">
-                <div class="content-desc" v-if="post.description || post.title">{{ post.description ? post.description : post.title ? post.title : '' }}</div>
+                <!-- 搜索结果先看作品名（同 H5）：标题一行加粗，下面两行简介；没有标题才拿简介顶上 -->
+                <div class="content-title" v-if="postTitle(post)">{{ postTitle(post) }}</div>
+                <div class="content-desc" v-if="postDesc(post)">{{ postDesc(post) }}</div>
                 <div class="content-meta">
                   <div class="author-info" @click.stop="goToUserHome(post.author?.id)">
                     <img :src="post.author?.avatar || defaultAvatar" alt="" class="author-avatar" @error="e => { const target = e.target as HTMLImageElement; if (target) target.src = defaultAvatar }" />
@@ -482,6 +484,15 @@ function setPostFilter(filter: number) {
   loadData();
 }
 
+// 还有没有下一页：列表现有条数 < allnums 就继续；这页一条都没有也算到底
+// （后端偶尔报的总数比实际能给的多，不加这条会一直请求空页）；没给 allnums 才退回「这页条数 < limit 算到底」
+function nextPageAvailable(pageCount: number, listLength: number, allnums: any, limit: number) {
+  if (pageCount <= 0) return false;
+  const total = Number(allnums);
+  if (Number.isFinite(total) && total > 0) return listLength < total;
+  return pageCount >= limit;
+}
+
 async function loadData(fromLoadMore = false) {
   // 加载更多才需要排队；新搜索 / 切 tab / 切筛选总是发出去，旧响应靠 requestId 丢弃
   // （以前这里对所有调用都 return，请求飞行中回车搜新词会被吞掉，页面停在空白）
@@ -568,13 +579,9 @@ async function loadData(fromLoadMore = false) {
           postList.value = newPosts;
         }
 
-        const rawPostCount = res.data?.count || (res.data?.data || []).length;
-        if (rawPostCount < postsLimit.value) {
-          postsHasMore.value = false;
-        } else {
-          const totalPosts = Number(res.data?.allnums) || 0;
-          postsHasMore.value = (postList.value ? postList.value.length : 0) < totalPosts;
-        }
+        // 有没有下一页按 allnums 判断：后端 searchBookKeywordsPublic 不管 limit 传多少每页都给 20 条，
+        // 以前「这页条数 < limit 就算到底」会让搜索永远停在第 1 页
+        postsHasMore.value = nextPageAvailable(newPosts.length, postList.value?.length || 0, res.data?.allnums, postsLimit.value);
 
         postsPage.value++;
 
@@ -630,13 +637,7 @@ async function loadData(fromLoadMore = false) {
           users.value = [...users.value, ...userList];
         }
 
-        const rawUserCount = res.data?.count || (res.data?.data || []).length;
-        if (rawUserCount < 18) {
-          usersHasMore.value = false;
-        } else {
-          const totalUsers = Number(res.data?.allnums) || 0;
-          usersHasMore.value = users.value.length < totalUsers;
-        }
+        usersHasMore.value = nextPageAvailable(userList.length, users.value.length, res.data?.allnums, 18);
 
         usersPage.value++;
 
@@ -738,6 +739,17 @@ async function toggleFollow(user: any) {
     // Show error message if API call failed
     toast(t('search.followFailed'));
   }
+}
+
+/** 卡片标题：作品名，没有作品名才用简介 */
+function postTitle(post: any): string {
+  return String(post?.title || post?.description || '').trim();
+}
+/** 卡片简介：有作品名时才显示，和标题一样的不重复显示 */
+function postDesc(post: any): string {
+  const title = String(post?.title || '').trim();
+  const desc = String(post?.description || '').trim();
+  return title && desc && desc !== title ? desc : '';
 }
 
 function formatNumber(num: number | string | null | undefined): string {
@@ -1454,12 +1466,22 @@ $line: #2c2c2c;
   .content-info {
     padding: 14px 15px 15px;
 
-    .content-desc {
+    .content-title {
       font-weight: 800;
       font-size: 14px;
       color: $ink;
       line-height: 22px;
-      min-height: 46px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .content-desc {
+      margin-top: 4px;
+      font-weight: 500;
+      font-size: 12.5px;
+      color: $sub;
+      line-height: 19px;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       line-clamp: 2;
@@ -1735,9 +1757,8 @@ $line: #2c2c2c;
     }
   }
 
-  .content-item .content-info .content-desc {
+  .content-item .content-info .content-title {
     font-size: 14px;
-    min-height: 38px;
   }
 }
 

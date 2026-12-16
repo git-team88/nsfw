@@ -9,7 +9,7 @@
       </div>
       <div class="video-player">
         <video
-        :src="videoUrl"
+        v-video-src="videoUrl"
         controls
         controlslist="nodownload noremoteplayback noplaybackrate"
         disablePictureInPicture
@@ -20,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import { vVideoSrc } from "@/util/hlsVideo";
 import { useI18n } from "vue-i18n";
 
 const props = defineProps<{

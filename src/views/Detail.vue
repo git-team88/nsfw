@@ -81,7 +81,7 @@
                 <video
                   ref="videoRef"
                   class="video-player"
-                  :src="currentVideoSrc"
+                  v-video-src="currentVideoSrc"
                   :poster="currentVideoPoster"
                   preload="auto"
                   playsinline
@@ -975,6 +975,7 @@
 </template>
 
 <script setup lang="ts" name="Detail">
+import { vVideoSrc, reloadVideo } from "@/util/hlsVideo";
 import PromptComposer from '@/components/PromptComposer.vue';
 import NovelDetail from "@/views/NovelDetail.vue"
 import ReportModal from "@/components/ReportModal.vue";
@@ -2118,7 +2119,8 @@ async function doNavigateToChapter(chapter: any) {
     if (v) {
       try {
         v.currentTime = 0;
-        v.load();
+        // m3u8 挂着 hls.js 时不能直接 load()（会把它拆掉），reloadVideo 里分开处理
+        reloadVideo(v);
         await v.play();
       } catch {
         // 浏览器不允许自动播放：停在第一帧，用户自己点播放
@@ -4884,7 +4886,8 @@ function togglePlay() {
     return;
   }
 
-  if (!videoRef.value.src) {
+  // m3u8 走 hls.js 时 src 要等它加载完才挂上，这一小会儿按绑定的地址判断
+  if (!videoRef.value.src && !currentVideoSrc.value) {
     toast(t('detail.videoUrlInvalid'));
     return;
   }
