@@ -116,9 +116,7 @@
                 </div>
               </div>
               <div class="content-info">
-                <!-- 搜索结果先看作品名（同 H5）：标题一行加粗，下面两行简介；没有标题才拿简介顶上 -->
-                <div class="content-title" v-if="postTitle(post)">{{ postTitle(post) }}</div>
-                <div class="content-desc" v-if="postDesc(post)">{{ postDesc(post) }}</div>
+                <div class="content-desc" v-if="post.description || post.title">{{ post.description ? post.description : post.title ? post.title : '' }}</div>
                 <div class="content-meta">
                   <div class="author-info" @click.stop="goToUserHome(post.author?.id)">
                     <img :src="post.author?.avatar || defaultAvatar" alt="" class="author-avatar" @error="e => { const target = e.target as HTMLImageElement; if (target) target.src = defaultAvatar }" />
@@ -739,17 +737,6 @@ async function toggleFollow(user: any) {
     // Show error message if API call failed
     toast(t('search.followFailed'));
   }
-}
-
-/** 卡片标题：作品名，没有作品名才用简介 */
-function postTitle(post: any): string {
-  return String(post?.title || post?.description || '').trim();
-}
-/** 卡片简介：有作品名时才显示，和标题一样的不重复显示 */
-function postDesc(post: any): string {
-  const title = String(post?.title || '').trim();
-  const desc = String(post?.description || '').trim();
-  return title && desc && desc !== title ? desc : '';
 }
 
 function formatNumber(num: number | string | null | undefined): string {
@@ -1466,22 +1453,12 @@ $line: #2c2c2c;
   .content-info {
     padding: 14px 15px 15px;
 
-    .content-title {
+    .content-desc {
       font-weight: 800;
       font-size: 14px;
       color: $ink;
       line-height: 22px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .content-desc {
-      margin-top: 4px;
-      font-weight: 500;
-      font-size: 12.5px;
-      color: $sub;
-      line-height: 19px;
+      min-height: 46px;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       line-clamp: 2;
@@ -1757,8 +1734,9 @@ $line: #2c2c2c;
     }
   }
 
-  .content-item .content-info .content-title {
+  .content-item .content-info .content-desc {
     font-size: 14px;
+    min-height: 38px;
   }
 }
 
